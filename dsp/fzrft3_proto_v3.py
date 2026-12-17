@@ -217,8 +217,8 @@ def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: flo
             score = 0.0
             for p_idx, expected_sym in enumerate(PREAMBLE_SYMS):
                 freqs, psd = sym_psds[p_idx]
-                log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs]) + 1e-15)
-                score += float(log_p[expected_sym])
+                p_exp = interp_tone_power(freqs, psd, float(t_freqs[expected_sym]))
+                score += float(np.log(p_exp + 1e-15))
             if score > best_score:
                 best_score = score
                 best_df = float(df)
@@ -236,8 +236,8 @@ def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: flo
         for p_idx, expected_sym in enumerate(PREAMBLE_SYMS):
             s0 = start_idx + p_idx * SAMPLES_PER_SYM + core_start
             freqs, psd = fft_symbol_power(rx_signal[s0 : s0 + core_len], fft_size=fft_size)
-            log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs_fine]) + 1e-15)
-            score += float(log_p[expected_sym])
+            p_exp = interp_tone_power(freqs, psd, float(t_freqs_fine[expected_sym]))
+            score += float(np.log(p_exp + 1e-15))
         if score > best_fine_score:
             best_fine_score = score
             best_fine_idx = start_idx
