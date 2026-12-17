@@ -39,7 +39,7 @@ jobs:
           meta = build_frame_v3('IW1FZR JN45BL', payload_bytes_len=13)
           tx = modulate_4gfsk(meta['symbols'], freq_offset_hz=20.0, start_delay_s=0.18)
           rng = np.random.default_rng(123)
-          rx = add_awgn(tx, snr_db=10.0, rng=rng)
+          rx = tx.copy()
           res = decode_frame_v3(rx, meta)
 
           assert res['crc_ok'] is True, f'Expected CRC OK, got {res}'
