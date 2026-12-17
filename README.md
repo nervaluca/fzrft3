@@ -18,7 +18,7 @@ Experimental amateur radio digital mode combining fast slot timing (`5.0 s`) wit
 pip install numpy scipy matplotlib
 ```
 
-## Quick Start
+## Quick Start hh
 
 ```bash
 python dsp/fzrft3_proto_v3.py
