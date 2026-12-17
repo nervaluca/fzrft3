@@ -217,8 +217,9 @@ def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: flo
             score = 0.0
             for p_idx, expected_sym in enumerate(PREAMBLE_SYMS):
                 freqs, psd = sym_psds[p_idx]
-                log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs]))
-                score += float(log_p[expected_sym] - np.mean(np.delete(log_p, expected_sym)))
+                log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs]) + 1e-15)
+                others = np.delete(log_p, expected_sym)
+                score += float(log_p[expected_sym] - np.max(others))
             if score > best_score:
                 best_score = score
                 best_df = float(df)
@@ -236,8 +237,9 @@ def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: flo
         for p_idx, expected_sym in enumerate(PREAMBLE_SYMS):
             s0 = start_idx + p_idx * SAMPLES_PER_SYM + core_start
             freqs, psd = fft_symbol_power(rx_signal[s0 : s0 + core_len], fft_size=fft_size)
-            log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs_fine]))
-            score += float(log_p[expected_sym] - np.mean(np.delete(log_p, expected_sym)))
+            log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs_fine]) + 1e-15)
+            others = np.delete(log_p, expected_sym)
+            score += float(log_p[expected_sym] - np.max(others))
         if score > best_fine_score:
             best_fine_score = score
             best_fine_idx = start_idx
@@ -246,9 +248,6 @@ def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: flo
 
 
 def symbol_soft_llr_from_psd(freqs: np.ndarray, psd: np.ndarray, center_f: float) -> tuple[int, np.ndarray]:
-<<<<<<< HEAD
-    t_freqs = center_f + np.array([-1.5, -0.5, 0.5, 1.5]) * TONE
-=======
     t_freqs = center_f + np.array([-1.5, -0.5, 0.5, 1.5]) * TONE_SPACING
     log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs], dtype=np.float64) + 1e-15)
     best_sym = int(np.argmax(log_p))
@@ -331,4 +330,3 @@ if __name__ == "__main__":
     for snr in [20.0, 6.0, 1.0, -2.0]:
         res = decode_frame_v3(add_awgn(tx_sig, snr_db=snr, rng=rng), meta)
         print(f"SNR={snr:+5.1f} dB | CRC={str(res['crc_ok']):5s} | DT={res['dt_s']:.3f}s | dF={res['df_hz']:+5.1f}Hz | RX='{res['text']}'")
->>>>>>> c13849a (fix(dsp): refine DT/dF step and max-log LLR in fzrft3_proto_v3.py)
