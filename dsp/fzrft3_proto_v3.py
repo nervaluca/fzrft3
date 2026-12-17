@@ -182,9 +182,9 @@ def interp_tone_power(freqs: np.ndarray, psd: np.ndarray, target_freq: float) ->
     return float(psd[idx])
 
 
-def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: float = 80.0, df_step: float = 2.5):
-    core_start = int(0.15 * SAMPLES_PER_SYM)
-    core_end = int(0.85 * SAMPLES_PER_SYM)
+def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: float = 80.0, df_step: float = 0.5):
+    core_start = int(0.25 * SAMPLES_PER_SYM)
+    core_end = int(0.75 * SAMPLES_PER_SYM)
     core_len = core_end - core_start
     fft_size = 4096
     preamble_len = len(PREAMBLE_SYMS)
@@ -193,7 +193,16 @@ def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: flo
     candidate_starts = list(range(0, max_start, coarse_step))
 
     pre_psds = [
-        (start_idx, [fft_symbol_power(rx_signal[start_idx + p * SAMPLES_PER_SYM + core_start : start_idx + p * SAMPLES_PER_SYM + core_end], fft_size=fft_size) for p in range(preamble_len)])
+        (
+            start_idx,
+            [
+                fft_symbol_power(
+                    rx_signal[start_idx + p * SAMPLES_PER_SYM + core_start : start_idx + p * SAMPLES_PER_SYM + core_end],
+                    fft_size=fft_size,
+                )
+                for p in range(preamble_len)
+            ],
+        )
         for start_idx in candidate_starts
     ]
 
@@ -237,85 +246,4 @@ def estimate_dt_df_fft(rx_signal: np.ndarray, df_min: float = -80.0, df_max: flo
 
 
 def symbol_soft_llr_from_psd(freqs: np.ndarray, psd: np.ndarray, center_f: float) -> tuple[int, np.ndarray]:
-    t_freqs = center_f + np.array([-1.5, -0.5, 0.5, 1.5]) * TONE_SPACING
-    log_p = np.log(np.array([interp_tone_power(freqs, psd, tf) for tf in t_freqs], dtype=np.float64) + 1e-15)
-    best_sym = int(np.argmax(log_p))
-    llr_b1 = float(np.log((np.exp(np.max(log_p[[2, 3]])) + 1e-15) / (np.exp(np.max(log_p[[0, 1]])) + 1e-15)))
-    llr_b0 = float(np.log((np.exp(np.max(log_p[[1, 3]])) + 1e-15) / (np.exp(np.max(log_p[[0, 2]])) + 1e-15)))
-    return best_sym, np.array([llr_b1, llr_b0], dtype=np.float64)
-
-
-def decode_frame_v3(rx_signal: np.ndarray, meta: dict) -> dict:
-    dt_s, df_hz, start_sample, score = estimate_dt_df_fft(rx_signal)
-    f_center = CENTER_FREQ + df_hz
-    core_start = int(0.15 * SAMPLES_PER_SYM)
-    core_end = int(0.85 * SAMPLES_PER_SYM)
-    core_len = core_end - core_start
-    fft_size = 4096
-    payload_start = start_sample + len(PREAMBLE_SYMS) * SAMPLES_PER_SYM
-    num_syms = meta["num_payload_syms"]
-    coded_bits_len = meta["coded_bits_len"]
-
-    rx_bits_interleaved = np.zeros(num_syms * 2, dtype=np.uint8)
-    rx_llr_interleaved = np.zeros(num_syms * 2, dtype=np.float64)
-
-    for idx in range(num_syms):
-        s0 = payload_start + idx * SAMPLES_PER_SYM + core_start
-        s1 = s0 + core_len
-        if s1 <= len(rx_signal):
-            freqs, psd = fft_symbol_power(rx_signal[s0:s1], fft_size=fft_size)
-            _, llr_pair = symbol_soft_llr_from_psd(freqs, psd, f_center)
-            rx_llr_interleaved[2 * idx : 2 * idx + 2] = llr_pair
-            rx_bits_interleaved[2 * idx] = 1 if llr_pair[0] >= 0 else 0
-            rx_bits_interleaved[2 * idx + 1] = 1 if llr_pair[1] >= 0 else 0
-
-    rx_coded_bits = deinterleave_array(rx_bits_interleaved[:coded_bits_len], coded_bits_len, rows=8)
-    rx_coded_llr = deinterleave_array(rx_llr_interleaved[:coded_bits_len], coded_bits_len, rows=8)
-
-    decoded_bits_list = []
-    for b_idx in range(meta["num_11bit_blocks"]):
-        sl = slice(b_idx * 15, (b_idx + 1) * 15)
-        cw_15 = 0
-        for bit in rx_coded_bits[sl]:
-            cw_15 = (cw_15 << 1) | int(bit)
-        val_11 = decode_block_15_11_soft(cw_15, rx_coded_llr[sl])
-        for shift in range(10, -1, -1):
-            decoded_bits_list.append((val_11 >> shift) & 1)
-
-    rx_data_bits = np.array(decoded_bits_list[: meta["data_bits_len"]], dtype=np.uint8)
-    rx_bytes = bytes(np.packbits(rx_data_bits)[: meta["payload_bytes_len"] + 2])
-    body = rx_bytes[:-2]
-    crc_ok = int.from_bytes(rx_bytes[-2:], "big") == crc16_ccitt(body)
-    return {
-        "text": body.decode("ascii", errors="replace").rstrip(),
-        "crc_ok": crc_ok,
-        "dt_s": dt_s,
-        "df_hz": df_hz,
-        "sync_score": score,
-    }
-
-
-def add_awgn(signal: np.ndarray, snr_db: float, rng: np.random.Generator) -> np.ndarray:
-    sig_power = np.mean(signal ** 2)
-    noise_power = sig_power / (10.0 ** (snr_db / 10.0))
-    return signal + rng.normal(0.0, np.sqrt(noise_power), size=len(signal))
-
-
-def save_wav_16bit(filename: str, samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> None:
-    peak = np.max(np.abs(samples))
-    norm = samples / peak if peak > 0 else samples
-    pcm16 = (norm * 32767.0 * 0.8).astype(np.int16)
-    with wave.open(filename, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm16.tobytes())
-
-
-if __name__ == "__main__":
-    rng = np.random.default_rng(123)
-    meta = build_frame_v3("IW1FZR JN45BL", payload_bytes_len=13)
-    tx_sig = modulate_4gfsk(meta["symbols"], freq_offset_hz=25.0, start_delay_s=0.22)
-    for snr in [20.0, 6.0, 1.0, -2.0]:
-        res = decode_frame_v3(add_awgn(tx_sig, snr_db=snr, rng=rng), meta)
-        print(f"SNR={snr:+5.1f} dB | CRC={str(res['crc_ok']):5s} | DT={res['dt_s']:.3f}s | dF={res['df_hz']:+5.1f}Hz | RX='{res['text']}'")
+    t_freqs = center_f + np.array([-1.5, -0.5, 0.5, 1.5]) * TONE
