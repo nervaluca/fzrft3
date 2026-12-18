@@ -11,3 +11,4 @@ venv/
 *.adi
 .DS_Store
 Thumbs.db
+logs/*.adi
